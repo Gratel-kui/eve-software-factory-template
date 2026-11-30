@@ -21,8 +21,8 @@ import { FACTORY_REPO } from "#lib/constants.js";
  * that channel. Each handler maps one eve event to console events
  * (`agent/lib/console/events.ts`) and pushes them (`push.ts`); a push that
  * fails is logged and dropped, never thrown, so the console being down cannot
- * fail a turn. Without `CONSOLE_INGEST_URL` and `CONSOLE_INGEST_SECRET`, this
- * file does nothing.
+ * fail a turn. Without `CONSOLE_INGEST_URL`, this file does
+ * nothing.
  *
  * No `tracePolicy` is set: the handlers read only identifiers, outcomes, tool
  * names, and a few prompts the console shows (an approval's request text), so

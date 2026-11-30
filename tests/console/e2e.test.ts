@@ -2,17 +2,14 @@
  * End to end against a running factory-console: drives the real instrumentation
  * file with synthetic eve events and a real HTTP round trip.
  *
- *   CONSOLE_E2E_URL=http://localhost:3000 CONSOLE_E2E_SECRET=... pnpm test tests/console/e2e
+ *   CONSOLE_E2E_URL=http://localhost:3000 pnpm test tests/console/e2e
  *
- * Skipped unless CONSOLE_E2E_URL is set. The console must run with the same
- * `CONSOLE_INGEST_SECRET`, and its database must be migrated.
+ * Skipped unless CONSOLE_E2E_URL is set. The console's database must be migrated.
  */
 import { describe, expect, test, vi } from "vitest";
 import instrumentation from "#instrumentation/factory_console.js";
-import { signIngest } from "#lib/console/push.js";
 
 const base = process.env.CONSOLE_E2E_URL;
-const secret = process.env.CONSOLE_E2E_SECRET ?? "";
 const run = base ? describe : describe.skip;
 
 const sessionId = `e2e_${Date.now()}`;
@@ -36,35 +33,16 @@ const slot = () => {
 };
 
 run("factory-console ingest, end to end", () => {
-  test("rejects an unsigned and a badly signed request", async () => {
-    const url = `${base}/api/ingest/events`;
-    const body = JSON.stringify({ events: [] });
-    const ts = String(Date.now());
-    const unsigned = await fetch(url, { body, method: "POST" });
-    expect(unsigned.status).toBe(401);
-    const bad = await fetch(url, {
-      body,
-      headers: {
-        "x-signature": signIngest("wrong", ts, body),
-        "x-timestamp": ts,
-      },
+  test("accepts an unsigned request", async () => {
+    const res = await fetch(`${base}/api/ingest/events`, {
+      body: JSON.stringify({ events: [] }),
       method: "POST",
     });
-    expect(bad.status).toBe(401);
-    const good = await fetch(url, {
-      body,
-      headers: {
-        "x-signature": signIngest(secret, ts, body),
-        "x-timestamp": ts,
-      },
-      method: "POST",
-    });
-    expect(good.status).toBe(200);
+    expect(res.status).toBe(200);
   });
 
   test("a session's lifecycle reaches the console", async () => {
     vi.stubEnv("CONSOLE_INGEST_URL", `${base}/api/ingest/events`);
-    vi.stubEnv("CONSOLE_INGEST_SECRET", secret);
     const fail = vi.spyOn(console, "warn");
 
     await handlers["session.started"](

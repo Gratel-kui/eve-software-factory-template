@@ -3,7 +3,6 @@ import {
   type ConsoleEvent,
   PUSH_ATTEMPTS,
   pushEvents,
-  signIngest,
 } from "#lib/console/push.js";
 
 const event: ConsoleEvent = {
@@ -21,7 +20,6 @@ const res = (status: number) => new Response("{}", { status });
 describe("pushEvents", () => {
   beforeEach(() => {
     vi.stubEnv("CONSOLE_INGEST_URL", "http://console.test/api/ingest/events");
-    vi.stubEnv("CONSOLE_INGEST_SECRET", "shh");
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -29,31 +27,23 @@ describe("pushEvents", () => {
     vi.restoreAllMocks();
   });
 
-  test("posts the batch with an HMAC over timestamp and body", async () => {
+  test("posts the batch unauthenticated", async () => {
     const fetchMock = vi.fn().mockResolvedValue(res(200));
     const ok = await pushEvents([event], {
       fetch: fetchMock,
-      now: () => 1_800_000_000_000,
       sleep: noSleep,
     });
     expect(ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://console.test/api/ingest/events");
     expect(JSON.parse(init.body as string)).toEqual({ events: [event] });
-    const headers = init.headers as Record<string, string>;
-    expect(headers["x-timestamp"]).toBe("1800000000000");
-    expect(headers["x-signature"]).toBe(
-      signIngest("shh", "1800000000000", init.body as string)
-    );
+    expect(init.headers).toEqual({ "content-type": "application/json" });
     expect(init.redirect).toBe("error");
   });
 
   test("is a no-op without configuration or without events", async () => {
     const fetchMock = vi.fn();
     expect(await pushEvents([], { fetch: fetchMock })).toBe(false);
-    vi.stubEnv("CONSOLE_INGEST_SECRET", "");
-    expect(await pushEvents([event], { fetch: fetchMock })).toBe(false);
-    vi.stubEnv("CONSOLE_INGEST_SECRET", "shh");
     vi.stubEnv("CONSOLE_INGEST_URL", "");
     expect(await pushEvents([event], { fetch: fetchMock })).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();

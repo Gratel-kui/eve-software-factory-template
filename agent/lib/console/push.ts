@@ -1,19 +1,13 @@
-import { createHmac } from "node:crypto";
-
 /**
  * Pushes run events to factory-console's `POST /api/ingest/events`.
  *
  * @remarks
- * Configured by two env vars, both optional: with either missing, pushing is
- * a no-op, so a deployment that does not run the console is unaffected.
+ * Configured by `CONSOLE_INGEST_URL`, the full endpoint URL. Without it,
+ * pushing is a no-op, so a deployment that does not run the console is
+ * unaffected.
  *
- * - `CONSOLE_INGEST_URL`: the full endpoint URL.
- * - `CONSOLE_INGEST_SECRET`: the shared HMAC secret.
- *
- * The body is signed as `HMAC-SHA256(secret, "<x-timestamp>.<body>")`, hex,
- * sent as `x-signature`. The console refuses a timestamp more than five
- * minutes off, and drops an event id it already applied, so a retry after a
- * lost response is safe.
+ * Requests are unauthenticated (demo). The console drops an event id it
+ * already applied, so a retry after a lost response is safe.
  */
 
 export interface ConsoleEvent {
@@ -39,17 +33,8 @@ export const PUSH_TIMEOUT_MS = 10_000;
 export const PUSH_ATTEMPTS = 3;
 const RETRY_BASE_MS = 500;
 
-/** Hex HMAC-SHA256 of `${timestamp}.${body}`, as the console verifies it. */
-export const signIngest = (
-  secret: string,
-  timestamp: string,
-  body: string
-): string =>
-  createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
-
 export interface PushDeps {
   readonly fetch?: typeof fetch;
-  readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -75,19 +60,15 @@ export const pushEvents = async (
   deps: PushDeps = {}
 ): Promise<boolean> => {
   const url = process.env.CONSOLE_INGEST_URL;
-  const secret = process.env.CONSOLE_INGEST_SECRET;
-  if (!(url && secret) || events.length === 0) {
+  if (!url || events.length === 0) {
     return false;
   }
   const doFetch = deps.fetch ?? fetch;
-  const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? wait;
   const body = JSON.stringify({ events });
 
   for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt += 1) {
     // Attempts are sequential on purpose: each waits out a backoff first.
-    // Re-sign each attempt so a slow retry stays inside the console's window.
-    const timestamp = String(now());
     let status = 0;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: retries are sequential by design
@@ -95,8 +76,6 @@ export const pushEvents = async (
         body,
         headers: {
           "content-type": "application/json",
-          "x-signature": signIngest(secret, timestamp, body),
-          "x-timestamp": timestamp,
         },
         method: "POST",
         redirect: "error",
