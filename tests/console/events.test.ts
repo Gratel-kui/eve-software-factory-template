@@ -1,0 +1,202 @@
+import { describe, expect, test } from "vitest";
+import {
+  callRequested,
+  callSettled,
+  interactionOpened,
+  interactionSettled,
+  modelCallSettled,
+  sessionEnded,
+  sessionStarted,
+  workspaceHandle,
+} from "#lib/console/events.js";
+
+const at = new Date("2026-11-30T10:00:00Z");
+const repo = "acme/widgets";
+const root = { rootSessionId: "s1", sessionId: "s1" };
+const child = { rootSessionId: "s1", sessionId: "s1.child" };
+// The mapping reads only these fields; the full event types are eve's.
+const ev = (e: Record<string, unknown>): any => e;
+
+describe("workspaceHandle", () => {
+  test("slugs owner/repo into the console's handle alphabet", () => {
+    expect(workspaceHandle("Acme/Widgets.js")).toBe("acme-widgets.js");
+    expect(workspaceHandle("///")).toBe("factory");
+  });
+});
+
+describe("root-session scoping", () => {
+  test("a subagent's own call, interaction, and session start map to nothing", () => {
+    expect(
+      callRequested(
+        ev({ idempotencyKey: "k", scope: child, toolName: "run_analyst" }),
+        repo,
+        at
+      )
+    ).toEqual([]);
+    expect(
+      interactionOpened(
+        ev({ idempotencyKey: "k", kind: "approval", scope: child }),
+        repo,
+        at
+      )
+    ).toEqual([]);
+    expect(
+      sessionStarted(
+        ev({ idempotencyKey: "k", rootSessionId: "s1", sessionId: "s1.child" }),
+        repo,
+        at
+      )
+    ).toEqual([]);
+  });
+
+  test("a subagent's model cost still counts toward the run", () => {
+    const [cost] = modelCallSettled(
+      ev({
+        idempotencyKey: "m1",
+        outcome: "completed",
+        scope: child,
+        usage: { costUsd: 0.5 },
+      }),
+      repo,
+      at
+    );
+    expect(cost).toMatchObject({ item: { key: "s1" }, type: "cost", usd: 0.5 });
+  });
+});
+
+describe("stations", () => {
+  test("run_<station> request starts the step; settle finishes or fails it", () => {
+    const [step] = callRequested(
+      ev({ idempotencyKey: "c1", scope: root, toolName: "run_analyst" }),
+      repo,
+      at
+    );
+    expect(step).toMatchObject({
+      id: "c1:step",
+      station: "analyst",
+      step: { kind: "running" },
+      type: "station.updated",
+    });
+
+    const done = callSettled(
+      ev({ idempotencyKey: "c1s", outcome: "completed", scope: root }),
+      { toolName: "run_analyst" },
+      repo,
+      at
+    );
+    expect(done[0]).toMatchObject({
+      station: "analyst",
+      step: { kind: "done" },
+    });
+    const failed = callSettled(
+      ev({
+        error: { message: "boom" },
+        idempotencyKey: "c1s",
+        outcome: "failed",
+        scope: root,
+      }),
+      { toolName: "run_analyst" },
+      repo,
+      at
+    );
+    expect(failed[0]).toMatchObject({ step: { kind: "failed" } });
+    expect(JSON.stringify(failed)).toContain("boom");
+  });
+
+  test("ordinary tools are not mirrored; a settle without its memo is dropped", () => {
+    expect(
+      callRequested(
+        ev({ idempotencyKey: "c", scope: root, toolName: "bash" }),
+        repo,
+        at
+      )
+    ).toEqual([]);
+    expect(
+      callSettled(
+        ev({ idempotencyKey: "c", outcome: "completed", scope: root }),
+        undefined,
+        repo,
+        at
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("interactions", () => {
+  test("an approval parks the item, and answering resumes it", () => {
+    const [state] = interactionOpened(
+      ev({
+        call: { callId: "x", name: "mark_ready" },
+        idempotencyKey: "i1",
+        kind: "approval",
+        request: { prompt: "Mark PR ready?" },
+        scope: root,
+      }),
+      repo,
+      at
+    );
+    expect(state).toMatchObject({
+      state: { action: "mark_ready", kind: "approval" },
+      type: "item.state",
+    });
+    const [back] = interactionSettled(
+      ev({
+        idempotencyKey: "i1s",
+        kind: "approval",
+        outcome: "approved",
+        scope: root,
+      }),
+      repo,
+      at
+    );
+    expect(back).toMatchObject({ state: { kind: "working" } });
+  });
+
+  test("a budget prompt only logs", () => {
+    const out = interactionOpened(
+      ev({ idempotencyKey: "i2", kind: "budget", scope: root }),
+      repo,
+      at
+    );
+    expect(out.map((e) => e.type)).toEqual(["log"]);
+  });
+});
+
+describe("session end", () => {
+  test("failure carries the error; a clean end has a null outcome", () => {
+    const [failed] = sessionEnded(
+      ev({ error: { message: "x" }, idempotencyKey: "e", outcome: "failed" }),
+      "s1",
+      repo,
+      at
+    );
+    expect(failed).toMatchObject({
+      message: "x",
+      outcome: "failed",
+      type: "run.ended",
+    });
+    const [ok] = sessionEnded(
+      ev({ idempotencyKey: "e", outcome: "completed" }),
+      "s1",
+      repo,
+      at
+    );
+    expect(ok).toMatchObject({ outcome: null });
+  });
+
+  test("every event id is unique within a mapping", () => {
+    const out = sessionStarted(
+      ev({
+        channelKind: "intake",
+        idempotencyKey: "k",
+        rootSessionId: "s1",
+        sessionId: "s1",
+        title: "T",
+      }),
+      repo,
+      at
+    );
+    expect(new Set(out.map((e) => e.id)).size).toBe(out.length);
+    expect(out[0]).toMatchObject({ item: { requester: "intake", title: "T" } });
+  });
+});
