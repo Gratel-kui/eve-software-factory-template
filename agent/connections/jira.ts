@@ -173,7 +173,10 @@ export default defineMcpClientConnection({
             const { url } = await startAuthorization(
               JIRA_CONNECTOR,
               { subject: JIRA_OPERATOR_SUBJECT },
-              { callbackUrl: "https://jira-sf-factory.vercel.app/" }
+              {
+                callbackUrl:
+                  "https://eve-software-factory-olive-chi.vercel.app/",
+              }
             );
             console.error(
               `[jira-connection] authorize ${JIRA_OPERATOR_SUBJECT.id} for environment ${process.env.VERCEL_ENV ?? "unknown"}: ${url}`
