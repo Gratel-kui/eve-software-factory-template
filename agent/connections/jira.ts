@@ -1,7 +1,7 @@
 import { getToken, startAuthorization } from "@vercel/connect";
 import { defineMcpClientConnection } from "eve/connections";
 import type { ApprovalContext, ApprovalStatus } from "eve/tools/approval";
-import { writePolicy } from "../lib/github/approval.js";
+import { writeDecision } from "../lib/github/approval.js";
 
 /**
  * Atlassian (Jira) MCP connection used by the Jira sweep schedule
@@ -25,7 +25,7 @@ import { writePolicy } from "../lib/github/approval.js";
  *   bookkeeping: label edits, new comments, and plain status transitions (see {@link bookkeepingViolation}). Real
  *   Jira changes are made only by the target repo's merge-triggered GitHub
  *   Action, never by this connection. Allowed writes then follow the
- *   factory's `writePolicy`.
+ *   factory's `writeDecision`.
  */
 
 /** Connect connector UID for the Atlassian MCP server. */
@@ -147,13 +147,12 @@ function jiraApproval(ctx: ApprovalContext): ApprovalStatus {
       type: "denied",
     };
   }
-  return writePolicy(ctx);
+  return writeDecision(ctx.session.auth.current);
 }
 
 export default defineMcpClientConnection({
   approval: jiraApproval,
   auth: {
-    credentialOwner: "app",
     getToken: async () => {
       try {
         return {
@@ -188,6 +187,7 @@ export default defineMcpClientConnection({
         throw error;
       }
     },
+    principalType: "app",
   },
   description:
     "Jira on udaykiranmandava.atlassian.net: search tickets with JQL, read a ticket and its comments, edit its labels, comment on it, and move it through its workflow. Writes are limited to bookkeeping (labels, new comments, status).",
