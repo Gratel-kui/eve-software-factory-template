@@ -22,8 +22,7 @@ import { writePolicy } from "../lib/github/approval.js";
  *   comment, transition). Issue creation, Confluence, and the generic tools
  *   are not visible to the model.
  * - Approval: reads run for every caller. Writes are refused unless they are
- *   bookkeeping on a ticket in `JIRA_PROJECT_KEY`: label edits, new comments,
- *   and plain status transitions (see {@link bookkeepingViolation}). Real
+ *   bookkeeping: label edits, new comments, and plain status transitions (see {@link bookkeepingViolation}). Real
  *   Jira changes are made only by the target repo's merge-triggered GitHub
  *   Action, never by this connection. Allowed writes then follow the
  *   factory's `writePolicy`.
@@ -40,9 +39,6 @@ const JIRA_OPERATOR_SUBJECT = {
   id: process.env.JIRA_OPERATOR_ID ?? "jira-factory-operator",
   type: "user",
 } as const;
-
-/** The only Jira project the factory may write to. */
-const JIRA_PROJECT_KEY = process.env.JIRA_PROJECT_KEY ?? "SCRUM";
 
 const READ_TOOLS = [
   "getAccessibleAtlassianResources",
@@ -90,12 +86,6 @@ const ALLOWED_INPUT_KEYS: Record<string, ReadonlySet<string>> = {
 /** The write tool a (possibly prefixed) tool name refers to, if any. */
 function writeToolName(toolName: string): string | null {
   return WRITE_TOOLS.find((tool) => toolName.endsWith(tool)) ?? null;
-}
-
-/** The ticket key a write targets, read defensively from the raw MCP input. */
-function targetIssueKey(input: unknown): string | null {
-  const key = (input as { issueIdOrKey?: unknown } | undefined)?.issueIdOrKey;
-  return typeof key === "string" ? key.trim().toUpperCase() : null;
 }
 
 /**
@@ -150,13 +140,6 @@ function jiraApproval(ctx: ApprovalContext): ApprovalStatus {
   if (tool === null) {
     return "not-applicable";
   }
-  const key = targetIssueKey(ctx.toolInput);
-  if (key === null || !key.startsWith(`${JIRA_PROJECT_KEY}-`)) {
-    return {
-      reason: `The factory may only change tickets in the ${JIRA_PROJECT_KEY} project, addressed by key (got ${key ?? "no key"}).`,
-      type: "denied",
-    };
-  }
   const violation = bookkeepingViolation(tool, ctx.toolInput);
   if (violation !== null) {
     return {
@@ -206,9 +189,9 @@ export default defineMcpClientConnection({
       }
     },
   },
-  description: `Jira on udaykiranmandava.atlassian.net: search tickets with JQL, read a ticket and its comments, edit its labels, comment on it, and move it through its workflow. Writes are limited to bookkeeping (labels, new comments, status) on the ${JIRA_PROJECT_KEY} project.`,
+  description:
+    "Jira on udaykiranmandava.atlassian.net: search tickets with JQL, read a ticket and its comments, edit its labels, comment on it, and move it through its workflow. Writes are limited to bookkeeping (labels, new comments, status).",
   instanceKey: "jira-operator",
   tools: { allow: [...READ_TOOLS, ...WRITE_TOOLS] },
   url: "https://mcp.atlassian.com/v2/mcp",
 });
-
