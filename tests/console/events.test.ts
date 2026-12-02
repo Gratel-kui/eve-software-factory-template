@@ -49,6 +49,56 @@ describe("root-session scoping", () => {
     ).toEqual([]);
   });
 
+  test("a subagent session start becomes a child agent run naming its parent and station", () => {
+    const out = sessionStarted(
+      ev({
+        agentName: "analyst",
+        idempotencyKey: "k",
+        parentLineage: {
+          callId: "c1",
+          sessionId: "s1",
+          subagentName: "analyst",
+          turnId: "t1",
+        },
+        rootSessionId: "s1",
+        sessionId: "s1.child",
+      }),
+      repo,
+      at
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      item: { key: "s1.child", parentKey: "s1" },
+      kind: "first_attempt",
+      source: { agentName: "analyst" },
+      type: "run.started",
+    });
+  });
+
+  test("a root session start names no parent", () => {
+    const [started] = sessionStarted(
+      ev({ idempotencyKey: "k", rootSessionId: "s1", sessionId: "s1" }),
+      repo,
+      at
+    );
+    expect(started?.item).not.toHaveProperty("parentKey");
+    expect(started).not.toHaveProperty("source");
+  });
+
+  test("a subagent session's end is keyed by its own id, with no parent", () => {
+    const [ended] = sessionEnded(
+      ev({ idempotencyKey: "k", outcome: "completed", sessionId: "s1.child" }),
+      "s1.child",
+      repo,
+      at
+    );
+    expect(ended).toMatchObject({
+      item: { key: "s1.child" },
+      type: "run.ended",
+    });
+    expect(ended?.item).not.toHaveProperty("parentKey");
+  });
+
   test("a subagent's model cost still counts toward the run", () => {
     const [cost] = modelCallSettled(
       ev({

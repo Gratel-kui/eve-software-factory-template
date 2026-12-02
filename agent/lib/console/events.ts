@@ -7,9 +7,11 @@ import type { ConsoleEvent } from "./push.js";
  * @remarks
  * One console work item per root session (its key is the root session id),
  * one run. The factory's stations are the `run_<station>` tool calls on the
- * root session; a subagent's own events carry the same `rootSessionId` but a
- * different `sessionId` and are left out, apart from their model cost, which
- * belongs to the run. Pure, so the mapping is testable without a session.
+ * root session. A subagent session is reported as an agent run of its own:
+ * its start names its parent session and its station, and its end carries
+ * only its own id (the console remembers the parent). Its other events are
+ * left out, apart from its model cost, which belongs to the root run. Pure,
+ * so the mapping is testable without a session.
  */
 
 export const STATIONS = [
@@ -61,7 +63,11 @@ const errorText = (error: unknown): string => {
 };
 
 export interface Identity {
+  /** The station or agent name of a subagent session. */
+  readonly agentName?: string;
   readonly channelKind?: string;
+  /** The parent session's id; set only for a subagent session, whose `rootSessionId` is then its own id. */
+  readonly parentSessionId?: string;
   readonly repo: string;
   readonly rootSessionId: string;
   readonly title?: string;
@@ -77,11 +83,15 @@ const envelope = (
   id: `${idempotencyKey}:${suffix}`,
   item: {
     key: identity.rootSessionId,
+    ...(identity.parentSessionId
+      ? { parentKey: identity.parentSessionId }
+      : {}),
     requester: identity.channelKind ?? "agent",
     source: "github" as const,
     title: clip(identity.title?.trim() || `Session ${identity.rootSessionId}`),
   },
   n: 1,
+  ...(identity.agentName ? { source: { agentName: identity.agentName } } : {}),
   workspace: {
     handle: workspaceHandle(identity.repo),
     name: identity.repo.split("/").at(-1) || identity.repo,
@@ -105,7 +115,29 @@ export const sessionStarted = (
   at: Date
 ): ConsoleEvent[] => {
   if (event.sessionId !== event.rootSessionId) {
-    return [];
+    const parentSessionId = event.parentLineage?.sessionId;
+    const agentName = event.parentLineage?.subagentName ?? event.agentName;
+    if (!(parentSessionId && agentName)) {
+      return [];
+    }
+    return [
+      {
+        ...envelope(
+          {
+            agentName,
+            parentSessionId,
+            repo,
+            rootSessionId: event.sessionId,
+            title: agentName,
+          },
+          event.idempotencyKey,
+          "run",
+          at
+        ),
+        kind: "first_attempt",
+        type: "run.started",
+      },
+    ];
   }
   const identity: Identity = {
     channelKind: event.channelKind,

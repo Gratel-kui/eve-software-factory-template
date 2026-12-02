@@ -56,8 +56,9 @@ export default defineInstrumentation({
       await pushEvents(modelCallSettled(event, FACTORY_REPO, new Date()));
     },
     "session.ended": async (event) => {
-      // `session.ended` carries only its own id; the console keys the item by
-      // the root session, which for a top-level session is the same id.
+      // `session.ended` carries only its own id, which is the console's key for
+      // a top-level session and for a subagent's run alike; the console knows
+      // a child by the parent it stored when the child started.
       await pushEvents(
         sessionEnded(event, event.sessionId, FACTORY_REPO, new Date())
       );
